@@ -1,5 +1,3 @@
-# Contribution Guidelines for Dislog
-
 We are excited to welcome contributors to our project that aims to build a 
 distributed logging system implemented in Go. The following guidelines will help
 you contribute to the project efficiently.
