@@ -52,3 +52,32 @@ Once this handshake process is complete, the client and server can communicate s
 Dislog uses TLS mutual authentication, also commonly referred to as two-way authentication, in which both the server and the client validate the other’s communication, which is more commonly used in machine-to-machine communication. In this setup, both the server and the client use a certificate to prove their identity.
 
 The server and client authentication of the servers is implemented using self-hosted CA with CFSSL. Also, for authorization, Access Control Lists (ACL) are used. An ACL is a table of rules where each row says something like “Subject A is permitted to do action B on object C.”. Dislog uses Casbin which supports enforcing authorization based on various control models—including ACLs.
+
+## Server-to-Server Service Discovery on Dislog
+
+Dislog implements service discovery using a library called Serf. Serf maintains cluster membership by using an efficient, lightweight gossip protocol to communicate between the service’s nodes. Unlike service registry projects like ZooKeeper and Consul, Serf doesn’t have a central-registry architectural style. Instead, each instance of the service in the cluster runs as a Serf node. These nodes exchange messages with each other in the same way a zombie apocalypse might occur: one infected zombie soon spreads to infect everyone else. With Serf, instead of a spreading zombie virus, you’re spreading information about the nodes in your cluster. You listen to Serf for messages about changes in the cluster and then handle them accordingly.
+
+The implementation of service discovery for Dislog using Serf is as follows:
+
+1. Serf node on each server.
+2. Configured each Serf node with an address to listen on and accept connections from other Serf nodes.
+3. Configured each Serf node with addresses of other Serf nodes and join their cluster.
+4. Handled Serf’s cluster discovery events, such as when a node joins or fails in the cluster.
+
+Serf is a lightweight tool that we can use for infinite use cases, but its API can be verbose when you have a specific problem to solve. The specific job the discovery layer solved was to tell us when a server joined or left the cluster and what its ID and address are with as little API as possible.
+
+## Coordinated Services with Consensus on Raft
+
+A Raft cluster has one leader and the rest of the servers are followers. The leader maintains power by sending heartbeat requests to its followers, effectively saying: “I’m still here and I’m still the boss.” If the follower times out waiting for a heartbeat request from the leader, then the follower becomes a candidate and begins an election to decide the next leader. The candidate votes for itself and then requests votes from the followers. “The boss is gone! I’m the new boss, right?” If the candidate receives a majority of the votes, it becomes the leader, and it sends heartbeat requests to the followers to establish authority: “Hey y’all, new boss here.”
+Followers can become candidates simultaneously if they time out at the same time waiting for the leader’s heartbeats. They hold their own elections and the elections might not result in a new leader because of vote splitting. So they hold another election. Candidates will hold elections until there’s a winner that becomes the new leader.
+
+Every Raft server has a term: a monotonically increasing integer that tells other servers how authoritative and current this server is. The servers’ terms act as a logical clock: a way to capture chronological and causal relationships in distributed systems, where real-time clocks are untrustworthy and unimportant. Each time a candidate begins an election, it increments its term. If the candidate wins the election and becomes the leader, the followers update their terms to match and the terms don’t change until the next election. Servers vote once per term for the first candidate that requests votes, as long as the candidate’s term is greater than the voters’. These conditions help prevent vote splits and ensure the voters elect an up-to-date leader.
+
+### Raft's Setup
+
+A Raft instance comprises:
+- A finite-state machine that applies the commands you give Raft;
+- A log store where Raft stores those commands;
+- A stable store where Raft stores the cluster’s configuration—the servers in the cluster, their addresses, and so on;
+- A snapshot store where Raft stores compact snapshots of its data; and
+- A transport that Raft uses to connect with the server’s peers.
